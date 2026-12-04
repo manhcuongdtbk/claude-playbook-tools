@@ -10,19 +10,22 @@ window.cpb={
  KNOWN:'model token prompt skill project chat memory artifact connector tool session account effort subagent harness context workspace agent thinking template epic task subtask bug story board workflow status label repository repo branch commit deployment dashboard automation assignee reporter space transition sprint backlog kanban risk issue retrospective iteration refinement tailoring stakeholder deliverable increment training ai mcp jql pr wip|main agent|tab claude|tab code|claude code cli|built-in browser|claude in chrome|scheduled task|usage limit|instructions for claude|project instructions|pull request|work item|acceptance criteria|product owner|scrum master|product backlog|definition of done',
  ACR:'AI OK PASS FAIL TL API URL CSV JSON HTML CSS JS PDF UI UX PR CLI ID PMP PMI ACP CPB KB MB GB SVG PNG MCP JQL WIP README CLAUDE AGENTS SKILL CI CD CDN MIT HTTP HTTPS DOM SDK SSH DNS SQL REST JWT IDE OS RAM CPU GPU AWS LG PM QA QC BA KPI SLA OKR ROI MVP',
  chat:async(id,o)=>{o=o||await cpb.org();const j=await fetch(`/api/organizations/${o}/chat_conversations/${id}?tree=False&rendering_mode=messages&render_all_tools=true`).then(r=>r.json());const GL=await cpb.gl();
-  const M=j.chat_messages||[],T=s=>new Date(s).getTime();let us=0,cap=0,asks=0,hum=0,prev=null,noThink=0,vis=0;const F=[],shown=[],V=new Set(),H=[];
+  const M=j.chat_messages||[],T=s=>new Date(s).getTime();let us=0,cap=0,asks=0,hum=0,prev=null,noThink=0,vis=0;const F=[],shown=[],V=new Set(),H=[],HID=[];
   const add=g=>{g=Math.max(0,g);us+=g;cap+=Math.min(g,1800);};// trần 30 phút mỗi khoảng chờ
   M.forEach((m,mi)=>{if(m.sender==='human'){hum++;H.push({mi,t:(m.content||[]).filter(b=>b.type==='text').map(b=>b.text).join(' ')});if(prev)add((T(m.created_at)-prev)/1000);return;}
    const a=m.content||[];let usedN=null;a.forEach((b,i)=>{
     // Tin SendUserMessage được lưu thành khối text có collapsible:false (Đã thử 03/12, CPB-92)
     if(b.type==='text'&&(b.collapsible===false||!a.slice(i+1).some(c=>c.type==='tool_use')))shown.push({mi,t:b.text||''});
+    // Chữ thường > 200 ký tự mà sau nó còn tool call → bị thu gọn, bạn không thấy; bắt cả khi có tool khác chen trước ô chọn (CPB-102)
+    if(b.type==='text'&&b.collapsible!==false&&(b.text||'').trim().length>200){const nt=a.slice(i+1).find(c=>c.type==='tool_use');
+     if(nt){const q=a.slice(i+1).find(c=>c.type==='tool_use'&&/AskUser|SendUserMessage/.test(c.name)),ask=!!q&&/AskUser/.test(q.name);
+      F.push(['4 chữ thường bị ẩn: '+(ask?'trước ô chọn':'giữa tool call'),mi]);HID.push({mi,where:ask?'trước ô chọn':'trước '+nt.name.replace(/^mcp__[^_]+__/,''),head:b.text.trim().slice(0,60).replace(/\s+/g,' ')});}}
     if(b.type==='tool_use'&&/SendUserMessage/.test(b.name))shown.push({mi,t:(b.input&&b.input.message)||''});
     if(b.type==='tool_use'&&/show_widget|chart_display/.test(b.name)){vis++;V.add(mi);}
     if(b.type==='tool_use'&&/bash/i.test(b.name)){const c=((b.input&&b.input.command)||'').replace(/<<-?\s*['"]?(\w+)['"]?[\s\S]*?\n\s*\1\b/g,''),// bỏ heredoc (CPB-113)
      lp=/\b(while|until|for)\b[^\n]*;\s*do\b[\s\S]*\bsleep\b[\s\S]*\bdone\b/.test(c);for(const s of c.matchAll(/\bsleep\s+(\$\w+|\d+(?:\.\d+)?)([smh]?)(?![\w.])/g)){const sec=+s[1]*({m:60,h:3600}[s[2]]||1);if(lp||!(sec<5)){F.push(['3 chờ: '+s[0]+(lp?' (vòng lặp)':''),mi]);break;}}}
     if(b.type==='tool_use'&&/javascript/i.test(b.name)){const s=((b.input&&b.input.text)||'').match(/setTimeout\([^)]*?,\s*(\d+)\s*\)/);if(s&&+s[1]>=5000)F.push(['3 chờ: setTimeout '+s[1]+' ms',mi]);}
     if(b.type==='tool_use'&&/AskUser/.test(b.name)){asks++;
-     for(let k=i-1;k>=0;k--){const c=a[k];if(c.type==='tool_use')break;if(c.type==='text'){if(c.collapsible!==false&&(c.text||'').trim().length>200)F.push(['4 trả lời nằm trước ô chọn (chữ thường, không SendUserMessage)',mi]);break;}}
      let p,n;for(let k=i-1;k>=0;k--)if(a[k].type==='thinking'){p=a[k];break;}
      for(let k=i+1;k<a.length;k++)if(a[k].type==='thinking'){n=a[k];break;}
      if(!p||!n){noThink++;return;}if(n===usedN)return;usedN=n;add((T(n.start_timestamp)-T(p.stop_timestamp))/1000);}});
@@ -60,7 +63,9 @@ window.cpb={
   const last=xi>=0?[...G].reverse().find(g=>g.mi<xi):([...G].reverse().find(g=>/còn việc dở|nhắn xong/i.test(g.t))||G[G.length-1]);
   if(last&&!/estimate[\s\S]*actual/i.test(last.t))F.push(['bước 4 tin báo cáo thiếu estimate/actual',last.mi]);
   const first2=G.slice(0,2).map(g=>g.t).join('\n'),cnt={};F.forEach(f=>{const k=f[0].split(':')[0];cnt[k]=(cnt[k]||0)+1;});
-  return {chat:j.name,date:(M[0]||{}).created_at,total_minutes:M.length?+((T(M[M.length-1].created_at)-T(M[0].created_at))/60000).toFixed(1):0,
+  const nq=HID.filter(h=>h.where==='trước ô chọn').length;
+  return {...(HID.length?{ALERT:`⚠ ${HID.length} đoạn chữ thường bị ẩn, bạn không thấy (${nq} trước ô chọn, ${HID.length-nq} giữa tool call) — gửi lại bằng SendUserMessage, ghi vào tin báo cáo`}:{}),
+   hidden_text:HID.length,hidden_list:HID.slice(0,10),chat:j.name,date:(M[0]||{}).created_at,total_minutes:M.length?+((T(M[M.length-1].created_at)-T(M[0].created_at))/60000).toFixed(1):0,
    your_minutes:+(us/60).toFixed(1),your_minutes_capped:+(cap/60).toFixed(1),questions:asks,questions_unmeasured:noThink,your_messages:hum,visuals:vis,glossary_terms:GL.length,
    pre_check:/(còn giá trị|đánh giá trước|đáng làm)/i.test(first2)?'PASS':'FAIL',issues:F.length,by_check:cnt,details:F.slice(0,25)};}
 };
